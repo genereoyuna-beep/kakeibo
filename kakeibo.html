@@ -91,6 +91,7 @@
     [data-pay="現金（貯金）"] { background: #c6f6d5; color: #276749; }
     [data-pay="引出し"]       { background: #e9d8fd; color: #553c9a; }
     [data-pay="Appleギフト"]  { background: #e2e8f0; color: #4a5568; }
+    [data-pay="コインプラス"] { background: #fefcbf; color: #975a16; }
 
     /* ── BUTTONS ── */
     .btn { padding: 4px 12px; border: 1px solid var(--border); border-radius: 6px; background: #fff; cursor: pointer; font-size: 12px; color: var(--text); display: inline-flex; align-items: center; gap: 4px; line-height: 1.4; }
@@ -288,14 +289,16 @@ const CAT_COLORS = {
   '美容費':'#fc8181','交際費':'#4fd1c5','推し活費':'#f6e05e','書籍・試験費':'#48bb78',
   '交通費':'#76e4f7','旅費':'#fbbf24','趣味費':'#a3e635','その他':'#a0aec0',
 };
-const PAYMENTS = ['ANAカード','セゾンカード','楽天カード','JCBカード(旧)','Paidy','atone','PayPay','AC','DCカード','現金（貯金）','引出し','Appleギフト'];
+const PAYMENTS = ['ANAカード','セゾンカード','楽天カード','JCBカード(旧)','Paidy','atone','PayPay','AC','DCカード','現金（貯金）','引出し','Appleギフト','コインプラス'];
 const ACCOUNTS = ['楽天銀行','UFJ銀行','Paypay銀行','振込'];
 const PAY_ACCOUNT = {
   'ANAカード':'楽天銀行','セゾンカード':'楽天銀行','楽天カード':'楽天銀行',
   'JCBカード(旧)':'楽天銀行','Paidy':'楽天銀行','atone':'振込',
   'PayPay':'UFJ銀行','AC':'UFJ銀行','DCカード':'UFJ銀行',
-  '現金（貯金）':'現金','引出し':'楽天銀行','現金':'現金','Appleギフト':null,
+  '現金（貯金）':'現金','引出し':'楽天銀行','現金':'現金','Appleギフト':null,'コインプラス':null,
 };
+const COINPLUS = 'コインプラス';
+const COINPLUS_SOURCES = ['楽天銀行','UFJ銀行','Paypay銀行','現金','受取'];
 const SECTIONS = { fixed:'固定', installment:'分割', variable:'変動費' };
 
 // ═══════════════════════════════════════════════
@@ -479,6 +482,7 @@ function migrateMonthData(md) {
   if (!md.expenses)              md.expenses       = [];
   if (md.coin500Save  === undefined) md.coin500Save  = 0;
   if (md.coin500Spend === undefined) md.coin500Spend = 0;
+  if (!md.coinplusCharges) md.coinplusCharges = [];
   (md.expenses||[]).forEach(e => {
     if (e.recurringMonths === undefined) e.recurringMonths = 0; // 0=無期限
     if (e.tatekae         === undefined) e.tatekae         = 0;
@@ -491,6 +495,7 @@ function applyRemoteState(s) {
   if (!state.initialBalances) state.initialBalances = { miles:0, savingsPaypay:0, savingsCash:0, coin500:0, accounts:{'楽天銀行':0,'UFJ銀行':0} };
   if (!state.initialBalances.accounts) state.initialBalances.accounts = {'楽天銀行':0,'UFJ銀行':0};
   if (state.initialBalances.coin500 === undefined) state.initialBalances.coin500 = 0;
+  if (state.initialBalances.coinplus === undefined) state.initialBalances.coinplus = 0;
   if (!state.templates) state.templates = [];
   if (!state.tagLabel) state.tagLabel = '';
   if (!state.tags || !state.tags.length) {
@@ -525,7 +530,7 @@ function getMonth() {
 
 function emptyMonth() {
   return { salary:0, salaryDate:10, otherIncomes:[], transfers:[], appleBalance:{'楽天銀行':0,'UFJ銀行':0,'Paypay銀行':0,'現金':0}, bankInterest:{'楽天銀行':0,'UFJ銀行':0,'Paypay銀行':0,'現金':0}, confirmedCards:{}, cardPrepaid:{}, expenses:[], savingsGoal:0, mileDelta:0, savingsDeltaPaypay:0, savingsDeltaPaypayDate:null, savingsDeltaPaypayFee:0, savingsDeltaPaypayFeePt:false,
-    savingsDeltaCash:0, savingsDeltaCashDate:null, savingsDeltaCashFee:0, savingsDeltaCashFeePt:false, savingsDeltaCashFromBank:true, wiseDeposits:[], wiseTrades:[], investDeposits:[], investValuation:0, coin500Save:0, coin500Spend:0 };
+    savingsDeltaCash:0, savingsDeltaCashDate:null, savingsDeltaCashFee:0, savingsDeltaCashFeePt:false, savingsDeltaCashFromBank:true, wiseDeposits:[], wiseTrades:[], investDeposits:[], investValuation:0, coin500Save:0, coin500Spend:0, coinplusCharges:[] };
 }
 
 function uid() {
@@ -542,7 +547,7 @@ function fmt(n) {
 function cardTotals(expenses, investDeposits) {
   const t = {};
   expenses.forEach(e => {
-    if (!e.payment || e.payment === 'Appleギフト') return;
+    if (!e.payment || e.payment === 'Appleギフト' || e.payment === COINPLUS) return;
     t[e.payment] = (t[e.payment]||0) + (e.amount||0);
   });
   (investDeposits||[]).forEach(d => {
@@ -886,6 +891,9 @@ function render() {
 
         <!-- 500円玉貯金 -->
         ${renderCoin500Panel(md)}
+
+        <!-- コインプラス -->
+        ${renderCoinplusPanel(md)}
 
         <!-- 楽天証券 投資 -->
         ${renderInvestPanel(md)}
@@ -1318,6 +1326,14 @@ function renderBalanceCalc(expenses) {
     });
   });
 
+  // ⑪ コインプラスへのチャージ
+  (md.coinplusCharges || []).forEach(c => {
+    if ((c.amount || 0) <= 0 || !c.sourceAccount || !(c.sourceAccount in startBal)) return;
+    const dayNum = c.date ? +c.date.slice(8, 10) : 99;
+    const day    = c.date ? `${dayNum}日` : '日付未設定';
+    events.push({ dayNum, day, type: 'transfer', label: 'コインプラス入金', changes: { [c.sourceAccount]: -c.amount } });
+  });
+
   // 日付順にソート（同日：入金→送金→貯金→引き落とし）
   const typeOrder = { income: 0, transfer: 1, savings: 2, payment: 3 };
   events.sort((a, b) => a.dayNum !== b.dayNum
@@ -1479,8 +1495,14 @@ function calcBalance(upToMonth) {
     // Paypay銀行・現金から直接支出した費用
     (d.expenses||[]).forEach(e => {
       const acc = e.account || null;
+      if (e.payment === COINPLUS) return;
       if (acc === 'Paypay銀行') sp -= e.amount || 0;
       if (acc === '現金' || e.payment === '現金' || e.payment === '現金（貯金）') sc -= e.amount || 0;
+    });
+    // コインプラスへのチャージ
+    (d.coinplusCharges||[]).forEach(c => {
+      if (c.sourceAccount === 'Paypay銀行') sp -= c.amount || 0;
+      if (c.sourceAccount === '現金')       sc -= c.amount || 0;
     });
     // 送金でPaypay銀行・現金へ入出金した分も反映
     (d.transfers||[]).forEach(t => {
@@ -1493,6 +1515,22 @@ function calcBalance(upToMonth) {
     });
   }
   return { miles, savingsPaypay: sp, savingsCash: sc, coin500: c500 };
+}
+
+// ── コインプラス残高計算 ──
+function coinplusMonthStats(d) {
+  const charge = (d.coinplusCharges||[]).reduce((s, c) => s + (c.amount||0), 0);
+  const spend  = (d.expenses||[]).filter(e => e.payment === COINPLUS).reduce((s, e) => s + (e.amount||0), 0);
+  return { charge, spend };
+}
+function calcCoinplusBalance(upToMonth) {
+  let bal = state.initialBalances?.coinplus || 0;
+  for (const m of Object.keys(state.data).sort()) {
+    if (m > upToMonth) break;
+    const { charge, spend } = coinplusMonthStats(state.data[m]);
+    bal += charge - spend;
+  }
+  return bal;
 }
 
 // ── 投資累計計算 ──
@@ -1583,7 +1621,11 @@ function calcAccountBalances(upToMonth) {
         bal[from] += dep.refundAmount;
       });
     });
+    (d.coinplusCharges||[]).forEach(c => {
+      if (c.sourceAccount && c.sourceAccount in bal) bal[c.sourceAccount] -= c.amount || 0;
+    });
     (d.expenses||[]).forEach(e => {
+      if (e.payment === COINPLUS) return; // コインプラス残高から支払い（口座は動かない）
       if (!e.payment || e.payment === 'Appleギフト') {
         if (e.account && e.account in bal) bal[e.account] -= e.amount || 0;
         return;
@@ -2002,6 +2044,61 @@ function renderCoin500Panel(md) {
             <input type="number" value="${init.coin500||''}" placeholder="0" min="0" step="500"
               style="width:90px;padding:3px 7px;border:1px solid var(--border);border-radius:5px;font-size:12px;text-align:right"
               data-action="editInitialCoin500">
+          </div>
+        </details>
+      </div>
+    </div>
+  `;
+}
+
+function renderCoinplusPanel(md) {
+  const bal    = calcCoinplusBalance(state.currentMonth);
+  const { charge, spend } = coinplusMonthStats(md);
+  const init   = state.initialBalances;
+  const charges = md.coinplusCharges || [];
+  const pays   = (md.expenses||[]).filter(e => e.payment === COINPLUS)
+    .slice().sort((a, b) => (a.date||'').localeCompare(b.date||''));
+  const inp = 'border:1px solid var(--border);border-radius:4px;padding:2px 4px;font-size:11px';
+  const chargeRows = charges.map(c => `
+    <div style="display:flex;align-items:center;gap:4px">
+      <input type="date" value="${c.date||''}" style="${inp};width:112px;flex-shrink:0" data-action="editCoinplusDate" data-id="${c.id}">
+      <select style="${inp};width:76px;flex-shrink:0" title="入金元（受取＝口座以外から受け取った分）" data-action="editCoinplusSource" data-id="${c.id}">
+        ${COINPLUS_SOURCES.map(a => `<option value="${a}" ${c.sourceAccount===a?'selected':''}>${a}</option>`).join('')}
+      </select>
+      <input type="number" value="${c.amount||''}" placeholder="0" min="0"
+        style="${inp};flex:1;min-width:0;width:100%;font-size:12px;text-align:right" data-action="editCoinplusAmount" data-id="${c.id}">
+      <button class="btn icon" data-action="delCoinplusCharge" data-id="${c.id}" style="color:#c53030;opacity:0.5;font-size:11px;flex-shrink:0">🗑</button>
+    </div>`).join('');
+  const payRows = pays.map(e => `
+    <div style="display:flex;gap:6px;font-size:11px">
+      <span style="color:var(--muted);flex-shrink:0;width:34px">${e.date ? (+e.date.slice(5,7))+'/'+(+e.date.slice(8,10)) : '—'}</span>
+      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.item||'')}</span>
+      <span style="font-variant-numeric:tabular-nums">${fmt(e.amount)}</span>
+    </div>`).join('');
+  return `
+    <div class="panel">
+      <div class="panel-header" style="background:#fffff0;color:#975a16;border-color:#faf089">
+        <span>💳 コインプラス</span>
+        <span style="font-size:13px;font-weight:700;color:${bal < 0 ? '#c53030' : '#975a16'}">${fmt(bal)}</span>
+      </div>
+      <div style="padding:8px 12px 10px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;gap:8px;font-size:11px;color:var(--muted)">
+          <span style="flex:1">今月 入金 <b style="color:#276749">${fmt(charge)}</b></span>
+          <span style="flex:1;text-align:right">今月 支払い <b style="color:#c53030">${fmt(spend)}</b></span>
+        </div>
+        <div style="font-size:11px;font-weight:600;color:var(--muted)">入金（チャージ）</div>
+        ${chargeRows || '<div style="font-size:11px;color:var(--muted)">今月の入金はありません</div>'}
+        <button class="btn sm" data-action="addCoinplusCharge" style="font-size:10px;align-self:flex-start">＋ 入金</button>
+        <div style="font-size:11px;font-weight:600;color:var(--muted);margin-top:2px">支払い（明細で支払方法「コインプラス」）</div>
+        ${payRows || '<div style="font-size:11px;color:var(--muted)">今月の支払いはありません</div>'}
+        ${bal < 0 ? '<div style="font-size:11px;color:#c53030">残高がマイナスです。入金の入れ忘れか、初期残高を確認してください</div>' : ''}
+        <details>
+          <summary style="font-size:10px;color:var(--muted);cursor:pointer;user-select:none;padding:2px 0">初期残高</summary>
+          <div style="margin-top:6px;display:flex;align-items:center;gap:8px">
+            <span style="font-size:11px;color:var(--muted);flex:1">開始時の残高</span>
+            <input type="number" value="${init.coinplus||''}" placeholder="0" min="0"
+              style="width:90px;padding:3px 7px;border:1px solid var(--border);border-radius:5px;font-size:12px;text-align:right"
+              data-action="editInitialCoinplus">
           </div>
         </details>
       </div>
@@ -3750,6 +3847,19 @@ function handleClick(e) {
     md.investDeposits.push({ id: uid(), date: new Date().toISOString().slice(0,10), sourceAccount: '楽天銀行', amount: 0 });
     saveState(); render();
   }
+  else if (action === 'addCoinplusCharge') {
+    const md = getMonth();
+    if (!md.coinplusCharges) md.coinplusCharges = [];
+    const ym = state.currentMonth, today = new Date().toISOString().slice(0,10);
+    const date = today.slice(0,4)+today.slice(5,7) === ym ? today : `${ym.slice(0,4)}-${ym.slice(4,6)}-01`;
+    md.coinplusCharges.push({ id: uid(), date, sourceAccount: '楽天銀行', amount: 0 });
+    saveState(); render();
+  }
+  else if (action === 'delCoinplusCharge') {
+    const md = getMonth();
+    md.coinplusCharges = (md.coinplusCharges||[]).filter(c => c.id !== el.dataset.id);
+    saveState(); render();
+  }
   else if (action === 'delInvestDeposit') {
     const md = getMonth();
     md.investDeposits = (md.investDeposits||[]).filter(d => d.id !== el.dataset.id);
@@ -3961,6 +4071,14 @@ function handleChange(e) {
     saveState();
     return;
   }
+  if (act === 'editCoinplusDate' || act === 'editCoinplusSource' || act === 'editCoinplusAmount') {
+    const md = getMonth(); const c = (md.coinplusCharges||[]).find(c => c.id === e.target.dataset.id);
+    if (!c) return;
+    if (act === 'editCoinplusDate')   c.date = e.target.value;
+    if (act === 'editCoinplusSource') c.sourceAccount = e.target.value;
+    if (act === 'editCoinplusAmount') c.amount = +e.target.value || 0;
+    saveState(); render(); return;
+  }
   if (act === 'editInvestDepositDate') {
     const md = getMonth(); const d = (md.investDeposits||[]).find(d=>d.id===e.target.dataset.id);
     if (d) { d.date = e.target.value; saveState(); render(); } return;
@@ -4031,6 +4149,9 @@ function handleChange(e) {
     saveState(); render();
   } else if (act === 'editInitialCoin500') {
     state.initialBalances.coin500 = +e.target.value || 0;
+    saveState(); render();
+  } else if (act === 'editInitialCoinplus') {
+    state.initialBalances.coinplus = +e.target.value || 0;
     saveState(); render();
   } else if (act === 'editCoin500Save') {
     const md = getMonth(); md.coin500Save = +e.target.value || 0;
